@@ -20,6 +20,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
@@ -84,10 +85,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -111,6 +115,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.onyx.browser.ui.home.rememberFavicon
 import com.onyx.browser.web.LocalFileLoader
+import com.onyx.browser.web.SiteDataManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -141,6 +146,35 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+
+/**
+ * Brave-style "shred" reveal: the content is cut into vertical strips that drift apart and
+ * fall away as [progress] goes from 0 to 1.
+ */
+private fun Modifier.shredEffect(strips: Int = 14, progress: () -> Float): Modifier = drawWithContent {
+    val contentDraw = this
+    val p = progress().coerceIn(0f, 1f)
+    if (p <= 0f) {
+        drawContent()
+        return@drawWithContent
+    }
+    val stripWidth = size.width / strips
+    for (i in 0 until strips) {
+        val centered = (i - (strips - 1) / 2f) / strips
+        val driftX = centered * p * 26.dp.toPx()
+        val fallY = p * size.height * (0.45f + (i % 5) * 0.20f)
+        clipRect(
+            left = i * stripWidth,
+            top = 0f,
+            right = (i + 1) * stripWidth + 0.5f,
+            bottom = size.height
+        ) {
+            translate(left = driftX, top = fallY) {
+                contentDraw.drawContent()
+            }
+        }
+    }
+}
 
 class TabSwitcherBottomSheet @JvmOverloads constructor(
     tabManager: TabCoordinator? = TabCoordinator.activeInstance,
@@ -335,6 +369,9 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         var autoArchiveHoursState by remember { mutableIntStateOf(prefs.tabAutoArchiveHours) }
         var isViewingGroupsOnly by remember { mutableStateOf(false) }
         var tabSearchQuery by remember { mutableStateOf("") }
+        var isShredding by remember { mutableStateOf(false) }
+        var shreddingTabIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+        val shredProgress = remember { Animatable(0f) }
         var isSelectionMode by remember { mutableStateOf(false) }
         val selectedTabIds = remember { mutableStateListOf<String>() }
         var preselectedTabIdsForNewGroup by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -369,6 +406,61 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         val groupMap = remember(currentGroups) { currentGroups.associateBy { it.id } }
         val openedGroup = openedGroupId?.let { groupMap[it] }
         val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+        // Brave-style Shred: close every tab on the active tab's site and wipe its stored data.
+        val shredCurrentSite: () -> Unit = {
+            if (!isDismissing && !isShredding) {
+                val sourceTabs = if (isViewingIncognito) incognitoTabs else normalTabs
+                val target = activeTab?.takeIf { it.isIncognito == isViewingIncognito }
+                    ?: sourceTabs.firstOrNull()
+                val host = target?.url?.let { url ->
+                    try {
+                        Uri.parse(url).host.orEmpty()
+                    } catch (_: Exception) {
+                        ""
+                    }
+                }.orEmpty()
+                val root = if (host.isBlank()) "" else SiteDataManager.extractRootDomain(host)
+                val matchingTabs = if (root.isBlank()) {
+                    emptyList()
+                } else {
+                    sourceTabs.filter { tab ->
+                        val tabHost = try {
+                            Uri.parse(tab.url).host.orEmpty()
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        tabHost.isNotBlank() && SiteDataManager.extractRootDomain(tabHost) == root
+                    }
+                }
+                if (matchingTabs.isEmpty()) {
+                    Toast.makeText(context, context.getString(R.string.shred_site_data_unavailable), Toast.LENGTH_SHORT).show()
+                } else {
+                    dismissUndoToast(animate = false)
+                    val idsToShred = matchingTabs.map { it.id }.toSet()
+                    isShredding = true
+                    shreddingTabIds = idsToShred
+                    dragScope.launch {
+                        shredProgress.snapTo(0f)
+                        shredProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 380, easing = LinearEasing)
+                        )
+                        matchingTabs.forEach { tabManager.closeTab(it) }
+                        SiteDataManager.clearSiteData(
+                            context = context,
+                            hostOrUrl = root,
+                            isIncognito = isViewingIncognito
+                        )
+                        shredProgress.snapTo(0f)
+                        shreddingTabIds = emptySet()
+                        isShredding = false
+                        refreshTabsList()
+                        Toast.makeText(context, context.getString(R.string.shred_site_data_done), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
 
         Box(modifier = Modifier.fillMaxSize()) {
             if (!isDirectGroupPreviewOnly) {
@@ -412,8 +504,8 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                                 }
                             }
                         },
-                        onClearBrowsingDataClick = {
-                            if (!isDismissing) showClearBrowsingDataDialog()
+                        onShredClick = {
+                            if (!isDismissing) shredCurrentSite()
                         },
                         onExitSelectionMode = {
                             isSelectionMode = false
@@ -686,6 +778,15 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                                 val itemModifier = Modifier
                                     .then(if (dragEnabled && dragState.draggingKey == key) Modifier else Modifier.animateItem())
                                     .then(if (dragEnabled) Modifier.tabDragVisual(key, dragState, ringColor, cardCornerPx) else Modifier)
+                                    .then(
+                                        if (key in shreddingTabIds) {
+                                            Modifier
+                                                .shredEffect { shredProgress.value }
+                                                .graphicsLayer { alpha = 1f - shredProgress.value * 0.9f }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
 
                                 if (isGroupGridKey(key)) {
                                     val groupId = groupIdFromGridKey(key)
@@ -1866,7 +1967,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         onSelectNormalTabs: () -> Unit,
         onSelectGroupsOnly: () -> Unit,
         onSelectIncognito: () -> Unit,
-        onClearBrowsingDataClick: () -> Unit,
+        onShredClick: () -> Unit,
         onExitSelectionMode: () -> Unit,
         onToggleSelectAll: () -> Unit
     ) {
@@ -2004,9 +2105,9 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                 }
             }
 
-            // Top-Right Shred / Clear Browsing Data Button
+            // Top-Right Shred button — shreds the active tab's site data (Brave parity)
             IconButton(
-                onClick = onClearBrowsingDataClick,
+                onClick = onShredClick,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .size(48.dp)
@@ -2014,9 +2115,9 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_shred_data),
-                    contentDescription = stringResource(R.string.delete_browsing_data),
+                    contentDescription = stringResource(R.string.shred_site_data),
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(25.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
         }
@@ -2047,6 +2148,15 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                     .padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+
+                Spacer(modifier = Modifier.width(10.dp))
+
                 Box(
                     modifier = Modifier.weight(1f),
                     contentAlignment = Alignment.CenterStart
