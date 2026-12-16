@@ -10,6 +10,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -29,7 +30,7 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = DarkSurfaceVariant,
     onSurfaceVariant = DarkTextSecondary,
     outline = DarkOutline,
-    surfaceTint = androidx.compose.ui.graphics.Color.Transparent
+    surfaceTint = Color.Transparent
 )
 
 private val AmoledColorScheme = darkColorScheme(
@@ -46,7 +47,7 @@ private val AmoledColorScheme = darkColorScheme(
     surfaceVariant = AmoledSurfaceVariant,
     onSurfaceVariant = DarkTextSecondary,
     outline = AmoledOutline,
-    surfaceTint = androidx.compose.ui.graphics.Color.Transparent
+    surfaceTint = Color.Transparent
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -63,21 +64,27 @@ private val LightColorScheme = lightColorScheme(
     surfaceVariant = LightSurfaceVariant,
     onSurfaceVariant = LightTextSecondary,
     outline = LightOutline,
-    surfaceTint = androidx.compose.ui.graphics.Color.Transparent
+    surfaceTint = Color.Transparent
 )
 
+/**
+ * Material 3 Expressive app theme.
+ *
+ * Applies the Expressive corner system via [OnyxShapes] so every Material 3 component renders
+ * with the Material 3 Expressive shape language.
+ */
 @Composable
 fun OnyxTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     isAmoled: Boolean = false,
     dynamicColor: Boolean = false,
-    accentColor: androidx.compose.ui.graphics.Color? = null,
+    accentColor: Color? = null,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
     val effectiveAccent = accentColor ?: androidx.compose.runtime.remember(context) {
         try {
-            androidx.compose.ui.graphics.Color(AccentColorManager.getAccentColor(context))
+            Color(AccentColorManager.getAccentColor(context))
         } catch (_: Exception) {
             OnyxPrimary
         }
@@ -96,7 +103,7 @@ fun OnyxTheme(
         primary = effectiveAccent,
         secondary = effectiveAccent,
         primaryContainer = effectiveAccent.copy(alpha = 0.2f),
-        surfaceTint = androidx.compose.ui.graphics.Color.Transparent
+        surfaceTint = Color.Transparent
     )
 
     val view = LocalView.current
@@ -113,8 +120,8 @@ fun OnyxTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = OnyxTypography,
         shapes = OnyxShapes,
+        typography = OnyxTypography,
         content = content
     )
 }

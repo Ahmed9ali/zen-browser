@@ -499,7 +499,7 @@ fun ManageBlockedElementsContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp),
-            shape = RoundedCornerShape(24.dp)
+            shape = MaterialTheme.shapes.extraLarge
         ) {
             Text(
                 text = "Done",
