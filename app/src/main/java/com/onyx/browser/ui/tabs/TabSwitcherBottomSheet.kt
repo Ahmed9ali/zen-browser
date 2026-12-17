@@ -3010,15 +3010,19 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                         .size(56.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .testTag("tab_switcher_new_tab_fab")
-                        .clickable(onClick = onNewTabClick),
-                    contentAlignment = Alignment.Center
+                        .clickable(onClick = onNewTabClick)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = if (isViewingGroupsOnly) stringResource(R.string.new_tab_group) else stringResource(R.string.new_tab),
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = if (isViewingGroupsOnly) stringResource(R.string.new_tab_group) else stringResource(R.string.new_tab),
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
 
                 // Bottom-Right 3-dot Overflow Menu (matches reference screenshots)
