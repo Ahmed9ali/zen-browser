@@ -2950,6 +2950,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         onCloseSelectedTabs: () -> Unit
     ) {
         val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        val context = LocalContext.current
 
         Box(
             modifier = Modifier
@@ -3202,8 +3203,8 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                             modifier = Modifier.height(48.dp),
                             onClick = {
                                 onDismissOverflow()
-                                LocalContext.current.startActivity(
-                                    Intent(LocalContext.current, SettingsActivity::class.java)
+                                context.startActivity(
+                                    Intent(context, SettingsActivity::class.java)
                                 )
                             }
                         )
