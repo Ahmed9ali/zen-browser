@@ -20,13 +20,17 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,6 +48,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -84,10 +89,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -110,7 +122,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.onyx.browser.ui.home.rememberFavicon
+import com.onyx.browser.ui.settings.SettingsActivity
 import com.onyx.browser.web.LocalFileLoader
+import com.onyx.browser.web.SiteDataManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -141,6 +155,35 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+
+/**
+ * Brave-style "shred" reveal: the content is cut into vertical strips that drift apart and
+ * fall away as [progress] goes from 0 to 1.
+ */
+private fun Modifier.shredEffect(strips: Int = 14, progress: () -> Float): Modifier = drawWithContent {
+    val contentDraw = this
+    val p = progress().coerceIn(0f, 1f)
+    if (p <= 0f) {
+        drawContent()
+        return@drawWithContent
+    }
+    val stripWidth = size.width / strips
+    for (i in 0 until strips) {
+        val centered = (i - (strips - 1) / 2f) / strips
+        val driftX = centered * p * 26.dp.toPx()
+        val fallY = p * size.height * (0.45f + (i % 5) * 0.20f)
+        clipRect(
+            left = i * stripWidth,
+            top = 0f,
+            right = (i + 1) * stripWidth + 0.5f,
+            bottom = size.height
+        ) {
+            translate(left = driftX, top = fallY) {
+                contentDraw.drawContent()
+            }
+        }
+    }
+}
 
 class TabSwitcherBottomSheet @JvmOverloads constructor(
     tabManager: TabCoordinator? = TabCoordinator.activeInstance,
@@ -335,6 +378,9 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         var autoArchiveHoursState by remember { mutableIntStateOf(prefs.tabAutoArchiveHours) }
         var isViewingGroupsOnly by remember { mutableStateOf(false) }
         var tabSearchQuery by remember { mutableStateOf("") }
+        var isShredding by remember { mutableStateOf(false) }
+        var shreddingTabIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+        val shredProgress = remember { Animatable(0f) }
         var isSelectionMode by remember { mutableStateOf(false) }
         val selectedTabIds = remember { mutableStateListOf<String>() }
         var preselectedTabIdsForNewGroup by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -370,6 +416,61 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         val openedGroup = openedGroupId?.let { groupMap[it] }
         val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
+        // Brave-style Shred: close every tab on the active tab's site and wipe its stored data.
+        val shredCurrentSite: () -> Unit = {
+            if (!isDismissing && !isShredding) {
+                val sourceTabs = if (isViewingIncognito) incognitoTabs else normalTabs
+                val target = activeTab?.takeIf { it.isIncognito == isViewingIncognito }
+                    ?: sourceTabs.firstOrNull()
+                val host = target?.url?.let { url ->
+                    try {
+                        Uri.parse(url).host.orEmpty()
+                    } catch (_: Exception) {
+                        ""
+                    }
+                }.orEmpty()
+                val root = if (host.isBlank()) "" else SiteDataManager.extractRootDomain(host)
+                val matchingTabs = if (root.isBlank()) {
+                    emptyList()
+                } else {
+                    sourceTabs.filter { tab ->
+                        val tabHost = try {
+                            Uri.parse(tab.url).host.orEmpty()
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        tabHost.isNotBlank() && SiteDataManager.extractRootDomain(tabHost) == root
+                    }
+                }
+                if (matchingTabs.isEmpty()) {
+                    Toast.makeText(context, context.getString(R.string.shred_site_data_unavailable), Toast.LENGTH_SHORT).show()
+                } else {
+                    dismissUndoToast(animate = false)
+                    val idsToShred = matchingTabs.map { it.id }.toSet()
+                    isShredding = true
+                    shreddingTabIds = idsToShred
+                    dragScope.launch {
+                        shredProgress.snapTo(0f)
+                        shredProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 380, easing = LinearEasing)
+                        )
+                        matchingTabs.forEach { tabManager.closeTab(it) }
+                        SiteDataManager.clearSiteData(
+                            context = context,
+                            hostOrUrl = root,
+                            isIncognito = isViewingIncognito
+                        )
+                        shredProgress.snapTo(0f)
+                        shreddingTabIds = emptySet()
+                        isShredding = false
+                        refreshTabsList()
+                        Toast.makeText(context, context.getString(R.string.shred_site_data_done), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
         Box(modifier = Modifier.fillMaxSize()) {
             if (!isDirectGroupPreviewOnly) {
             Scaffold(
@@ -383,6 +484,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                         isSelectionMode = isSelectionMode,
                         selectedCount = selectedTabIds.size,
                         allSelected = currentTabs.isNotEmpty() && selectedTabIds.size >= currentTabs.size,
+                        isShredding = isShredding,
                         onSelectNormalTabs = {
                             if (!isDismissing) {
                                 dismissUndoToast(animate = false)
@@ -412,9 +514,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                                 }
                             }
                         },
-                        onClearBrowsingDataClick = {
-                            if (!isDismissing) showClearBrowsingDataDialog()
-                        },
+                        onShredClick = shredCurrentSite,
                         onExitSelectionMode = {
                             isSelectionMode = false
                             selectedTabIds.clear()
@@ -686,6 +786,15 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                                 val itemModifier = Modifier
                                     .then(if (dragEnabled && dragState.draggingKey == key) Modifier else Modifier.animateItem())
                                     .then(if (dragEnabled) Modifier.tabDragVisual(key, dragState, ringColor, cardCornerPx) else Modifier)
+                                    .then(
+                                        if (key in shreddingTabIds) {
+                                            Modifier
+                                                .shredEffect { shredProgress.value }
+                                                .graphicsLayer { alpha = 1f - shredProgress.value * 0.9f }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
 
                                 if (isGroupGridKey(key)) {
                                     val groupId = groupIdFromGridKey(key)
@@ -1863,10 +1972,11 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         isSelectionMode: Boolean,
         selectedCount: Int,
         allSelected: Boolean,
+        isShredding: Boolean,
         onSelectNormalTabs: () -> Unit,
         onSelectGroupsOnly: () -> Unit,
         onSelectIncognito: () -> Unit,
-        onClearBrowsingDataClick: () -> Unit,
+        onShredClick: () -> Unit,
         onExitSelectionMode: () -> Unit,
         onToggleSelectAll: () -> Unit
     ) {
@@ -1914,8 +2024,11 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
             return
         }
 
-        val pillTrackColor = if (isDark) Color(0xFF212125) else Color(0xFFE3E6EC)
-        val pillSelectedColor = if (isDark) Color(0xFF393940) else Color.White
+        val trackColor = if (isDark) Color(0xFF2C2C31) else Color(0xFFEEEDF3)
+        val indicatorColor = if (isDark) Color(0xFF1B1B1F) else Color(0xFFF9F8FE)
+        val iconColor = MaterialTheme.colorScheme.onSurface
+        val count = if (isViewingIncognito) incognitoCount else normalCount
+        val countLabel = if (count > 99) "99+" else count.toString()
 
         Box(
             modifier = Modifier
@@ -1923,101 +2036,167 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                 .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            // Centered Segmented Pill Switcher (Tabs count | Incognito | Tab Groups 2x2)
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(pillTrackColor)
-                    .padding(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(trackColor)
+                    .padding(horizontal = 4.dp, vertical = 3.dp)
+                    .testTag("tab_switcher_pane_switcher"),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // 1. Normal Tabs Counter Segment
-                val normalSelected = !isViewingIncognito && !isViewingGroupsOnly
-                val normalContent = if (normalSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                 Box(
                     modifier = Modifier
-                        .size(width = 48.dp, height = 40.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (normalSelected) pillSelectedColor else Color.Transparent)
-                        .testTag("tab_switcher_normal_segment")
-                        .clickable(onClick = onSelectNormalTabs),
-                    contentAlignment = Alignment.Center
+                        .width(84.dp)
+                        .height(34.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .border(1.8.dp, normalContent, RoundedCornerShape(6.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (normalCount > 99) "99+" else normalCount.toString(),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            fontWeight = FontWeight.Bold,
-                            color = normalContent
-                        )
-                    }
-                }
-
-                // 2. Incognito Tabs Segment (center; shown only when incognito tabs exist)
-                if (incognitoCount > 0 || isViewingIncognito) {
-                    val incognitoSelected = isViewingIncognito
-                    val incognitoContent = if (incognitoSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                    Box(
-                        modifier = Modifier
-                            .size(width = 48.dp, height = 40.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (incognitoSelected) pillSelectedColor else Color.Transparent)
-                            .testTag("tab_switcher_incognito_segment")
-                            .clickable(onClick = onSelectIncognito),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_incognito),
-                            contentDescription = stringResource(R.string.incognito_mode),
-                            tint = incognitoContent,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-
-                // 3. Tab Groups 2x2 Grid Segment
-                val groupsSelected = isViewingGroupsOnly && !isViewingIncognito
-                val groupsContent = if (groupsSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                Box(
-                    modifier = Modifier
-                        .size(width = 48.dp, height = 40.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (groupsSelected) pillSelectedColor else Color.Transparent)
-                        .testTag("tab_switcher_groups_segment")
-                        .clickable(onClick = onSelectGroupsOnly),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.GridView,
-                        contentDescription = if (groupCount > 0) "Tab groups ($groupCount)" else "Tab groups",
-                        tint = groupsContent,
-                        modifier = Modifier.size(23.dp)
+                    val indicatorOffset by animateDpAsState(
+                        targetValue = if (isViewingGroupsOnly) 44.dp else 0.dp,
+                        animationSpec = tween(
+                            durationMillis = 300,
+                            easing = FastOutSlowInEasing
+                        ),
+                        label = "tabPaneIndicatorOffset"
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .offset(x = indicatorOffset)
+                            .width(40.dp)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(indicatorColor)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PaneSwitcherSegment(
+                            selected = !isViewingGroupsOnly,
+                            contentDescription = "Tabs",
+                            testTag = "tab_switcher_tabs_pane_button",
+                            onClick = onSelectNormalTabs,
+                            modifier = Modifier
+                                .width(40.dp)
+                                .fillMaxHeight()
+                        ) {
+                            TabCountIcon(label = countLabel, color = iconColor)
+                        }
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        PaneSwitcherSegment(
+                            selected = isViewingGroupsOnly,
+                            contentDescription = "Tab groups",
+                            testTag = "tab_switcher_view_mode_button",
+                            onClick = onSelectGroupsOnly,
+                            modifier = Modifier
+                                .width(40.dp)
+                                .fillMaxHeight()
+                        ) {
+                            GridViewIcon(color = iconColor)
+                        }
+                    }
                 }
             }
 
-            // Top-Right Shred / Clear Browsing Data Button
             IconButton(
-                onClick = onClearBrowsingDataClick,
+                onClick = onShredClick,
+                enabled = !isShredding,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .size(48.dp)
-                    .testTag("tab_switcher_shred_data_button")
+                    .testTag("tab_switcher_shred_button")
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_shred_data),
-                    contentDescription = stringResource(R.string.delete_browsing_data),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(25.dp)
+                    contentDescription = "Shred site data",
+                    tint = MaterialTheme.colorScheme.onSurface.copy(
+                        alpha = if (isShredding) 0.38f else 1f
+                    ),
+                    modifier = Modifier.size(24.dp)
                 )
+            }
+        }
+    }
+
+    @Composable
+    private fun PaneSwitcherSegment(
+        selected: Boolean,
+        contentDescription: String,
+        testTag: String,
+        onClick: () -> Unit,
+        modifier: Modifier = Modifier,
+        content: @Composable () -> Unit
+    ) {
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(10.dp))
+                .selectable(
+                    selected = selected,
+                    onClick = onClick,
+                    role = Role.Tab
+                )
+                .semantics { this.contentDescription = contentDescription }
+                .testTag(testTag),
+            contentAlignment = Alignment.Center
+        ) {
+            content()
+        }
+    }
+
+    @Composable
+    private fun TabCountIcon(
+        label: String,
+        color: Color
+    ) {
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .border(
+                    width = 2.dp,
+                    color = color,
+                    shape = RoundedCornerShape(5.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                color = color,
+                fontSize = if (label.length > 2) 8.sp else 11.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = 11.sp,
+                maxLines = 1
+            )
+        }
+    }
+
+    @Composable
+    private fun GridViewIcon(
+        color: Color
+    ) {
+        Canvas(modifier = Modifier.size(24.dp)) {
+            val gap = 4.dp.toPx()
+            val stroke = 2.dp.toPx()
+            val cell = (size.width - gap) / 2f
+            val inset = stroke / 2f
+            val corner = 1.5.dp.toPx()
+
+            for (row in 0..1) {
+                for (column in 0..1) {
+                    drawRoundRect(
+                        color = color,
+                        topLeft = Offset(
+                            x = column * (cell + gap) + inset,
+                            y = row * (cell + gap) + inset
+                        ),
+                        size = Size(cell - stroke, cell - stroke),
+                        cornerRadius = CornerRadius(corner, corner),
+                        style = Stroke(width = stroke)
+                    )
+                }
             }
         }
     }
@@ -2029,22 +2208,22 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         placeholderText: String
     ) {
         val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-        val barColor = if (isDark) Color(0xFF2B2B2F) else Color(0xFFE4E7ED)
+        val barColor = if (isDark) Color(0xFF1B1B1B) else Color(0xFFF1F3F5)
 
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(14.dp),
             color = barColor,
             tonalElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 0.dp)
-                .height(44.dp)
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 0.dp)
+                .height(48.dp)
                 .testTag("tab_switcher_search_bar")
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 18.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -2054,8 +2233,8 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                     if (query.isEmpty()) {
                         Text(
                             text = placeholderText,
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                         )
                     }
                     BasicTextField(
@@ -2820,20 +2999,25 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                     }
                 }
             } else {
-                // Center New Tab button (Brave: plain 18dp plus, no filled background)
-                Box(
+                // Center New Tab FAB (filled circular primary button)
+                val fabColor = Color(0xFF3B4CCB)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = fabColor,
+                    tonalElevation = 0.dp,
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(48.dp)
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .testTag("tab_switcher_new_tab_fab")
                         .clickable(onClick = onNewTabClick),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.brave_ic_plus),
+                        imageVector = Icons.Default.Add,
                         contentDescription = if (isViewingGroupsOnly) stringResource(R.string.new_tab_group) else stringResource(R.string.new_tab),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp)
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
 
@@ -2915,7 +3099,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Outlined.DashboardCustomize,
+                                    imageVector = Icons.Default.Folder,
                                     contentDescription = null,
                                     modifier = Modifier.size(24.dp),
                                     tint = MaterialTheme.colorScheme.onSurface
@@ -2926,63 +3110,6 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                             onClick = onNewTabGroupClick
                         )
 
-                        if (hasTabs) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Select tabs",
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Edit,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(24.dp),
-                                        tint = MaterialTheme.colorScheme.onSurface
-                                    )
-                                },
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                                modifier = Modifier.height(48.dp),
-                                onClick = onSelectTabsClick
-                            )
-                        }
-
-                        if (!isViewingIncognito) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (archivedCount > 0) "Archived Tabs ($archivedCount)" else stringResource(R.string.archived_tabs),
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Archive,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(24.dp),
-                                        tint = MaterialTheme.colorScheme.onSurface
-                                    )
-                                },
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                                modifier = Modifier.height(48.dp),
-                                onClick = onArchivedTabsClick
-                            )
-                        }
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 4.dp),
-                            thickness = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                        )
-
-                        val closeAllColor = if (hasTabs) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                        }
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -2992,7 +3119,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                                         stringResource(R.string.close_all_tabs)
                                     },
                                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp),
-                                    color = closeAllColor
+                                    color = if (hasTabs) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                                 )
                             },
                             leadingIcon = {
@@ -3000,13 +3127,34 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                                     painter = painterResource(R.drawable.ic_tab_close),
                                     contentDescription = null,
                                     modifier = Modifier.size(24.dp),
-                                    tint = closeAllColor
+                                    tint = if (hasTabs) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                                 )
                             },
-                            enabled = hasTabs,
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                             modifier = Modifier.height(48.dp),
+                            enabled = hasTabs,
                             onClick = onCloseAllTabsClick
+                        )
+
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Select tabs",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(24.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                            modifier = Modifier.height(48.dp),
+                            onClick = onSelectTabsClick
                         )
 
                         DropdownMenuItem(
@@ -3028,6 +3176,32 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                             modifier = Modifier.height(48.dp),
                             onClick = onClearBrowsingDataClick
+                        )
+
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Settings",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(24.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                            modifier = Modifier.height(48.dp),
+                            onClick = {
+                                onDismissOverflow()
+                                LocalContext.current.startActivity(
+                                    Intent(LocalContext.current, SettingsActivity::class.java)
+                                )
+                            }
                         )
                     }
                 }
