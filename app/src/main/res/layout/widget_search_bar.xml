@@ -51,7 +51,7 @@
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:ellipsize="end"
-                android:fontFamily="sans-serif-medium"
+                android:fontFamily="@font/poppins_medium"
                 android:gravity="center_vertical"
                 android:maxLines="1"
                 android:text="@string/search_or_type_url"

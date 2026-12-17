@@ -31,8 +31,8 @@
         <item name="android:textColorSecondary">@color/text_secondary_light</item>
 
         <!-- Global Typography: A little bold (medium weight 500) for sleek, modern UI readability -->
-        <item name="android:fontFamily">sans-serif-medium</item>
-        <item name="fontFamily">sans-serif-medium</item>
+        <item name="android:fontFamily">@font/poppins_medium</item>
+        <item name="fontFamily">@font/poppins_medium</item>
 
         <item name="colorPrimaryContainer">#26FF5C38</item>
         <item name="bottomSheetDialogTheme">@style/Theme.OnyxBrowser.BottomSheetDialog</item>
@@ -54,6 +54,8 @@
 
     <style name="Theme.OnyxBrowser.TabSwitcher" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowNoTitle">true</item>
+        <item name="android:fontFamily">@font/poppins_medium</item>
+        <item name="fontFamily">@font/poppins_medium</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:colorBackgroundCacheHint">@null</item>

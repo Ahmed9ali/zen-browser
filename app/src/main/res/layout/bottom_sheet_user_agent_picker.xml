@@ -181,7 +181,7 @@
                             android:id="@+id/etCustomUa"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:fontFamily="monospace"
+                            android:fontFamily="@font/poppins_regular"
                             android:hint="e.g. Mozilla/5.0 (Windows NT 10.0; Win64; x64)..."
                             android:inputType="textMultiLine|textNoSuggestions"
                             android:maxLines="5"

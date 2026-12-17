@@ -117,7 +117,7 @@
             android:id="@+id/etFilterUrl"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:fontFamily="monospace"
+            android:fontFamily="@font/poppins_regular"
             android:hint="@string/filter_url_hint"
             android:imeOptions="actionDone"
             android:inputType="textUri|textNoSuggestions"

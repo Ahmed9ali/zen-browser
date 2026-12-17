@@ -118,7 +118,7 @@
             android:id="@+id/etCustomFilterRules"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:fontFamily="monospace"
+            android:fontFamily="@font/poppins_regular"
             android:gravity="top|start"
             android:hint="@string/filter_rules_hint"
             android:inputType="textMultiLine|textNoSuggestions"

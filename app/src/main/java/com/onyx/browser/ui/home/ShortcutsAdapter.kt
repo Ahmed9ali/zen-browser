@@ -6,7 +6,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.color.MaterialColors
 import com.onyx.browser.R
 import com.onyx.browser.data.model.ShortcutItem
 import com.onyx.browser.databinding.ItemHomeShortcutBinding
@@ -30,7 +29,7 @@ class ShortcutsAdapter(
         items.add(
             ShortcutItem(
                 id = ShortcutItem.ID_ADD_SHORTCUT,
-                title = "Add",
+                title = "Add new",
                 url = ShortcutItem.URL_ADD_SHORTCUT,
                 iconType = ShortcutItem.ICON_ADD
             )
@@ -82,7 +81,7 @@ class ShortcutsAdapter(
             val isAdd = item.id == ShortcutItem.ID_ADD_SHORTCUT || item.iconType == ShortcutItem.ICON_ADD || item.url == ShortcutItem.URL_ADD_SHORTCUT
 
             binding.tvShortcutTitle.text = if (isAdd) {
-                item.title.ifBlank { "Add" }
+                item.title.ifBlank { "Add new" }
             } else {
                 item.title.ifBlank {
                     try {
@@ -97,8 +96,8 @@ class ShortcutsAdapter(
             binding.ivShortcutIcon.clearColorFilter()
             binding.ivShortcutIcon.imageTintList = null
 
-            val textColorPrimary = MaterialColors.getColor(binding.root, android.R.attr.textColorPrimary, Color.WHITE)
-            val textColorSecondary = MaterialColors.getColor(binding.root, android.R.attr.textColorSecondary, Color.LTGRAY)
+            val letterColor = Color.parseColor("#202124")
+            val iconTintColor = Color.parseColor("#3C4043")
 
             val resolvedIcon = when {
                 item.iconType.isNotBlank() && item.iconType != ShortcutItem.DEFAULT_ICON -> item.iconType
@@ -110,7 +109,7 @@ class ShortcutsAdapter(
                     binding.ivShortcutIcon.visibility = View.VISIBLE
                     binding.tvLetterBadge.visibility = View.GONE
                     binding.ivShortcutIcon.setImageResource(R.drawable.ic_add)
-                    binding.ivShortcutIcon.imageTintList = ColorStateList.valueOf(textColorPrimary)
+                    binding.ivShortcutIcon.imageTintList = ColorStateList.valueOf(iconTintColor)
                 }
                 ShortcutItem.ICON_GOOGLE -> {
                     binding.ivShortcutIcon.visibility = View.VISIBLE
@@ -146,35 +145,35 @@ class ShortcutsAdapter(
                     binding.ivShortcutIcon.visibility = View.VISIBLE
                     binding.tvLetterBadge.visibility = View.GONE
                     binding.ivShortcutIcon.setImageResource(R.drawable.ic_bookmark)
-                    binding.ivShortcutIcon.imageTintList = ColorStateList.valueOf(textColorSecondary)
+                    binding.ivShortcutIcon.imageTintList = ColorStateList.valueOf(iconTintColor)
                 }
                 ShortcutItem.ICON_HISTORY -> {
                     binding.ivShortcutIcon.visibility = View.VISIBLE
                     binding.tvLetterBadge.visibility = View.GONE
                     binding.ivShortcutIcon.setImageResource(R.drawable.ic_history)
-                    binding.ivShortcutIcon.imageTintList = ColorStateList.valueOf(textColorSecondary)
+                    binding.ivShortcutIcon.imageTintList = ColorStateList.valueOf(iconTintColor)
                 }
                 ShortcutItem.ICON_DOWNLOADS -> {
                     binding.ivShortcutIcon.visibility = View.VISIBLE
                     binding.tvLetterBadge.visibility = View.GONE
                     binding.ivShortcutIcon.setImageResource(R.drawable.ic_download)
-                    binding.ivShortcutIcon.imageTintList = ColorStateList.valueOf(textColorSecondary)
+                    binding.ivShortcutIcon.imageTintList = ColorStateList.valueOf(iconTintColor)
                 }
                 ShortcutItem.ICON_QR_SCAN -> {
                     binding.ivShortcutIcon.visibility = View.VISIBLE
                     binding.tvLetterBadge.visibility = View.GONE
                     binding.ivShortcutIcon.setImageResource(R.drawable.ic_qr_code)
-                    binding.ivShortcutIcon.imageTintList = ColorStateList.valueOf(textColorSecondary)
+                    binding.ivShortcutIcon.imageTintList = ColorStateList.valueOf(iconTintColor)
                 }
                 else -> {
                     val letter = item.title.trim().firstOrNull()?.uppercase()
                         ?: item.url.removePrefix("https://").removePrefix("http://").removePrefix("www.").firstOrNull()?.uppercase()
                     if (letter != null && letter.matches(Regex("[A-Za-z0-9]"))) {
                         binding.tvLetterBadge.text = letter
-                        binding.tvLetterBadge.setTextColor(textColorPrimary)
+                        binding.tvLetterBadge.setTextColor(letterColor)
                     } else {
                         binding.tvLetterBadge.text = "•"
-                        binding.tvLetterBadge.setTextColor(textColorPrimary)
+                        binding.tvLetterBadge.setTextColor(letterColor)
                     }
 
                     // Dynamically fetch and display real website favicon / logo with smooth rounded corners

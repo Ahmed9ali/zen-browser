@@ -102,8 +102,7 @@
             android:textColor="@color/settings_title_text"
             android:textColorHint="@color/settings_subtitle_text"
             android:textSize="13.5sp"
-            android:typeface="monospace"
-            android:fontFamily="monospace" />
+            android:fontFamily="@font/poppins_regular" />
     </FrameLayout>
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

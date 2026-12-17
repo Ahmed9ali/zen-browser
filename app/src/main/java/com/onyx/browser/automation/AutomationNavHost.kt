@@ -27,9 +27,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.onyx.browser.MainActivity
 import com.onyx.browser.R
+import com.onyx.browser.ui.theme.Poppins
 import com.onyx.browser.R.drawable
 
-val VarelaRound: FontFamily = FontFamily.Default
+val VarelaRound: FontFamily = Poppins
 
 sealed interface AutomationScreen {
     object Home : AutomationScreen

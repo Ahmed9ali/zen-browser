@@ -20,8 +20,8 @@ import androidx.core.widget.ImageViewCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.LifecycleCoroutineScope
 import androidx.recyclerview.widget.DefaultItemAnimator
-import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.onyx.browser.MainActivity
 import com.onyx.browser.R
@@ -51,6 +51,8 @@ class HomeScreenController(
         private set
 
     private var isDragging = false
+    private var statsHidden = false
+    private var latestBlockedCount = 0L
     private var bookmarkedUrls: Set<String> = emptySet()
     private var bookmarkPopupWindow: PopupWindow? = null
     private var lastBookmarkIconState: Boolean? = null
@@ -299,16 +301,46 @@ class HomeScreenController(
         }
     }
 
-    /** Brave-style "Privacy Stats" card: trackers & ads blocked, estimated data and time saved. */
+    /** Obscura-style "Privacy Stats" card: trackers & ads blocked, estimated data and time saved. */
     private fun setupPrivacyStats() {
         val home = binding.homeLayout
+        home.ivStatsToggle.setOnClickListener {
+            statsHidden = !statsHidden
+            renderPrivacyStats()
+        }
         coroutineScope.launch {
             preferences.blockedRequestsFlow.collectLatest { count ->
-                home.tvStatBlocked.text = formatCount(count)
-                home.tvStatData.text = formatBytes(count * BYTES_SAVED_PER_BLOCK)
-                home.tvStatTime.text = formatDuration(count * MILLIS_SAVED_PER_BLOCK)
+                latestBlockedCount = count
+                renderPrivacyStats()
             }
         }
+    }
+
+    private fun renderPrivacyStats() {
+        val home = binding.homeLayout
+        val count = latestBlockedCount
+        if (statsHidden) {
+            home.tvStatBlocked.text = "—"
+            home.tvStatData.text = "—"
+            home.tvStatDataUnit.visibility = View.GONE
+            home.tvStatTime.text = "—"
+            home.tvStatTimeUnit.visibility = View.GONE
+        } else {
+            val (dataValue, dataUnit) = formatDataParts(count * BYTES_SAVED_PER_BLOCK)
+            val (timeValue, timeUnit) = formatTimeParts(count * MILLIS_SAVED_PER_BLOCK)
+            home.tvStatBlocked.text = formatCount(count)
+            home.tvStatData.text = dataValue
+            home.tvStatDataUnit.text = dataUnit
+            home.tvStatDataUnit.visibility = View.VISIBLE
+            home.tvStatTime.text = timeValue
+            home.tvStatTimeUnit.text = timeUnit
+            home.tvStatTimeUnit.visibility = View.VISIBLE
+        }
+        home.ivStatsToggle.setImageResource(
+            if (statsHidden) R.drawable.ic_visibility else R.drawable.ic_visibility_off
+        )
+        home.ivStatsToggle.contentDescription =
+            if (statsHidden) "Show privacy stats" else "Hide privacy stats"
     }
 
     private fun formatCount(n: Long): String = when {
@@ -318,19 +350,19 @@ class HomeScreenController(
         else -> n.toString()
     }
 
-    private fun formatBytes(bytes: Long): String = when {
-        bytes >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.2f GB", bytes / 1_000_000_000.0)
-        bytes >= 1_000_000L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_000_000.0)
-        else -> "${bytes / 1_000} KB"
+    private fun formatDataParts(bytes: Long): Pair<String, String> = when {
+        bytes >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.2f", bytes / 1_000_000_000.0) to "GB"
+        bytes >= 1_000_000L -> String.format(java.util.Locale.US, "%.1f", bytes / 1_000_000.0) to "MB"
+        else -> "${bytes / 1_000}" to "KB"
     }
 
-    private fun formatDuration(millis: Long): String {
+    private fun formatTimeParts(millis: Long): Pair<String, String> {
         val seconds = millis / 1_000
         return when {
-            seconds >= 86_400 -> "${seconds / 86_400}d"
-            seconds >= 3_600 -> "${seconds / 3_600}h"
-            seconds >= 60 -> "${seconds / 60}m"
-            else -> "${seconds}s"
+            seconds >= 86_400 -> "${seconds / 86_400}" to "d"
+            seconds >= 3_600 -> "${seconds / 3_600}" to "h"
+            seconds >= 60 -> "${seconds / 60}" to "m"
+            else -> "$seconds" to "s"
         }
     }
 
@@ -353,8 +385,7 @@ class HomeScreenController(
             }
         )
 
-        val shortcutSpanCount = if (activity.resources.configuration.screenWidthDp >= 600) 6 else 4
-        home.rvShortcuts.layoutManager = GridLayoutManager(activity, shortcutSpanCount)
+        home.rvShortcuts.layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
         home.rvShortcuts.adapter = shortcutsAdapter
         home.rvShortcuts.itemAnimator = DefaultItemAnimator().apply {
             moveDuration = 180
@@ -365,7 +396,7 @@ class HomeScreenController(
         var draggedShortcut: ShortcutItem? = null
 
         val touchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
-            ItemTouchHelper.UP or ItemTouchHelper.DOWN or ItemTouchHelper.START or ItemTouchHelper.END,
+            ItemTouchHelper.START or ItemTouchHelper.END,
             0
         ) {
             override fun getDragDirs(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder): Int {

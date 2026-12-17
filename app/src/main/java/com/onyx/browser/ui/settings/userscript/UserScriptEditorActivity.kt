@@ -35,6 +35,7 @@ import android.view.inputmethod.EditorInfo
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import androidx.core.content.res.ResourcesCompat
 import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -101,7 +102,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
@@ -115,6 +115,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.onyx.browser.R
+import com.onyx.browser.ui.theme.Poppins
 import com.onyx.browser.data.preferences.BrowserPreferences
 import com.onyx.browser.ui.components.AppAlertDialog
 import com.onyx.browser.ui.theme.OnyxTheme
@@ -638,11 +639,11 @@ class LineNumberGutterView @JvmOverloads constructor(
 
     private var editor: ScriptCodeEditorView? = null
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.MONOSPACE
+        typeface = ResourcesCompat.getFont(context, R.font.poppins_regular) ?: Typeface.DEFAULT
         textAlign = Paint.Align.RIGHT
     }
     private val activeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        typeface = Typeface.create(ResourcesCompat.getFont(context, R.font.poppins_medium) ?: Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.RIGHT
     }
     private val dividerPaint = Paint().apply {
@@ -995,7 +996,7 @@ class ScriptCodeEditorView @JvmOverloads constructor(
             breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
             hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
         }
-        typeface = Typeface.MONOSPACE
+        typeface = ResourcesCompat.getFont(context, R.font.poppins_regular) ?: Typeface.DEFAULT
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         setLineSpacing(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 2.5f, resources.displayMetrics), 1f)
         setPadding(
@@ -1932,7 +1933,7 @@ private fun EditorStatusBar(
                 text = "JavaScript",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = Poppins,
                 fontWeight = FontWeight.Medium
             )
             Spacer(modifier = Modifier.width(12.dp))
@@ -1965,7 +1966,7 @@ private fun EditorStatusBar(
                 text = "Ln $cursorLine, Col $cursorCol",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontFamily = FontFamily.Monospace
+                fontFamily = Poppins
             )
         }
     }
@@ -2034,7 +2035,7 @@ private fun KeyCapButton(
             text = label,
             color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
             fontSize = 14.sp,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = Poppins,
             fontWeight = FontWeight.Medium
         )
     }

@@ -42,7 +42,7 @@
         android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
         android:background="@null"
-        android:fontFamily="monospace"
+        android:fontFamily="@font/poppins_regular"
         android:gravity="top"
         android:hint="@string/custom_rules_hint"
         android:inputType="textMultiLine"

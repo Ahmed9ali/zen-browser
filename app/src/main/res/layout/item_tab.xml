@@ -51,7 +51,7 @@
                 android:maxLines="1"
                 android:textColor="@color/tab_text_primary"
                 android:textSize="14sp"
-                android:fontFamily="sans-serif-medium"
+                android:fontFamily="@font/poppins_medium"
                 tools:text="Google — Search" />
 
             <androidx.appcompat.widget.AppCompatImageButton
